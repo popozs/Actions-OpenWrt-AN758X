@@ -751,6 +751,18 @@ jobs:
           fi
           echo "✅ 状态插件校验通过"
 
+          # 追加包校验（本仓库定制：UPnP IGD/PCP/NAT-PMP + Lumen + SQM）
+          # defconfig 会静默剔除 feeds 里不存在的包，这里点名报错，省得编 5 小时才发现没进固件
+          for p in luci-app-upnp miniupnpd-nftables luci-app-sqm luci-app-lumen; do
+            if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+              echo "::error::追加包 ${p} 在 defconfig 后未启用（检查包名/依赖是否在 feeds 里）"
+              echo "  包目录: $([ -d "package/custom/${p}" ] && echo 存在 || echo 不存在)"
+              grep -A3 "^Package: ${p}\$" tmp/.packageinfo 2>/dev/null | head -8 || echo "  (.packageinfo 无记录)"
+              exit 1
+            fi
+          done
+          echo "✅ 追加包校验通过（luci-app-upnp / miniupnpd-nftables / luci-app-sqm / luci-app-lumen）"
+
           # 面板 LED 插件只在 AN4475-G2 启用：15 颗灯的映射是这块板 PCA9555 的
           # 实际脚位，别的机型装上会把灯点错。缺了它就是固件里没有灯语义守护，
           # 光信号灯会停在 DTS 的 default-state（灭）上，所以这里当硬错误。
