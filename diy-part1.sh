@@ -45,6 +45,7 @@ ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
                         #   └─ luci-app-ledpanel    面板 LED 控制（系统 → 面板 LED）
                         #      ★仅 an4475-g2 的 config =y：灯位是这块板的 PCA9555 脚位
 ADD_LUMEN=true         # luci-app-lumen：从 fxfall/ZWRT 拉 package/fxfall/luci-app-lumen
+ADD_HQOS=true          # luci-app-hqos：客户端 QoS（按 MAC 限速/并发限制），包预置在 packages/
 ADD_XXEASYMESH=true    # XxEasyMesh：预编译 aarch64 守护进程 + LuCI 界面
                         #   源是本仓库 packages/xxeasymesh 与 packages/luci-app-xxeasymesh
                         #   （不走 git clone：上游只发 tar.gz，没有源码仓）
@@ -126,6 +127,25 @@ if [ "$ADD_LUMEN" = "true" ]; then
   cp -a "$LUMEN_TMP/package/fxfall/luci-app-lumen" "$PKG_DIR/luci-app-lumen"
   echo "✅ 已拷贝: luci-app-lumen  (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/luci-app-lumen/Makefile" | sed 's/PKG_VERSION:=//'))"
   rm -rf "$LUMEN_TMP"
+fi
+
+# =========================================================
+# HQoS —— 客户端 QoS（Per-client QoS，lean 出品的 luci-app-hqos）
+#   包预置在本仓库 packages/luci-app-hqos，直接拷进 package/custom（不走 clone）。
+#   后端优先级：QCA PPE → Airoha PPE/QDMA → MTK PPE → CPU/软件 Flow 加速。
+#   ⚠ ponwrt 这套源码没有 BSP 的 an7581-bsp-ppe.0.auto 驱动（hqos_clients sysfs
+#     不存在），所以本机上 auto 会落到 CPU 后端：tc + ifb 做逐 MAC 限速，
+#     需要关闭「硬件加速（flow offload）」，软件 Flow 加速可以留着。
+# =========================================================
+if [ "$ADD_HQOS" = "true" ]; then
+  SRC="$REPO_DIR/packages/luci-app-hqos"
+  if [ ! -f "$SRC/Makefile" ]; then
+    echo "::error::$SRC/Makefile 不存在（仓库里没带 packages/luci-app-hqos？）"
+    exit 1
+  fi
+  rm -rf "$PKG_DIR/luci-app-hqos"
+  cp -a "$SRC" "$PKG_DIR/luci-app-hqos"
+  echo "✅ 已拷贝: luci-app-hqos  (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/luci-app-hqos/Makefile" | sed 's/PKG_VERSION:=//'))"
 fi
 
 # =========================================================
