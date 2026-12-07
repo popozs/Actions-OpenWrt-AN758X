@@ -44,6 +44,7 @@ ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
                         #   ├─ luci-app-igmpproxy    IGMP Proxy 组播代理 Web 界面
                         #   └─ luci-app-ledpanel    面板 LED 控制（系统 → 面板 LED）
                         #      ★仅 an4475-g2 的 config =y：灯位是这块板的 PCA9555 脚位
+ADD_LUMEN=true         # luci-app-lumen：从 fxfall/ZWRT 拉 package/fxfall/luci-app-lumen
 ADD_XXEASYMESH=true    # XxEasyMesh：预编译 aarch64 守护进程 + LuCI 界面
                         #   源是本仓库 packages/xxeasymesh 与 packages/luci-app-xxeasymesh
                         #   （不走 git clone：上游只发 tar.gz，没有源码仓）
@@ -101,6 +102,30 @@ if [ "$ADD_LUCI_APP" = "true" ]; then
     echo "✅ 已拷贝: $p  (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/$p/Makefile" 2>/dev/null | sed 's/PKG_VERSION:=//'))"
   done
   rm -rf "$LUCI_APP_TMP"
+fi
+
+# =========================================================
+# Lumen —— 纯 C 边缘网关（DDNS / ACME / 反代 / 端口转发）
+#   只取 fxfall/ZWRT 里的 package/fxfall/luci-app-lumen 一个目录；
+#   依赖 luci-base + rpcd + libopenssl + libuci + libjson-c + nftables-json，
+#   ImmortalWrt feeds 全都有，不需要额外库。
+# =========================================================
+if [ "$ADD_LUMEN" = "true" ]; then
+  LUMEN_URL="https://github.com/fxfall/ZWRT"
+  LUMEN_BRANCH="${LUMEN_BRANCH:-master}"
+  LUMEN_TMP="$(mktemp -d)/zwrt"
+  if ! clone "$LUMEN_URL" "$LUMEN_TMP" "$LUMEN_BRANCH"; then
+    echo "::error::fxfall/ZWRT 拉取失败，luci-app-lumen 会被 defconfig 剔除"
+    exit 1
+  fi
+  if [ ! -f "$LUMEN_TMP/package/fxfall/luci-app-lumen/Makefile" ]; then
+    echo "::error::luci-app-lumen 源目录不存在（上游改结构了？）"
+    exit 1
+  fi
+  rm -rf "$PKG_DIR/luci-app-lumen"
+  cp -a "$LUMEN_TMP/package/fxfall/luci-app-lumen" "$PKG_DIR/luci-app-lumen"
+  echo "✅ 已拷贝: luci-app-lumen  (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/luci-app-lumen/Makefile" | sed 's/PKG_VERSION:=//'))"
+  rm -rf "$LUMEN_TMP"
 fi
 
 # =========================================================
