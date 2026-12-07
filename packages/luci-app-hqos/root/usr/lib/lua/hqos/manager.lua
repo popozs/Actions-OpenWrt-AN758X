@@ -2,6 +2,7 @@
 local fs, nixio = require 'nixio.fs', require 'nixio'
 local json, uci = require 'luci.jsonc', require 'uci'
 local backends = {['mtk-ppe']=require 'hqos.mtk', ['airoha-ppe']=require 'hqos.airoha', ['qca-ppe']=require 'hqos.qca', cpu=require 'hqos.cpu'}
+local shim = require 'hqos.shim'
 local backend
 local function select_backend(cursor, name)
  name=name or cursor:get('hqos','global','backend') or 'auto'
@@ -38,9 +39,17 @@ local function locked(fn)
  if not ok then error(result, 0) end
  return result
 end
+local function cpu_backend(cursor)
+ local b = backends.cpu
+ if b.configure then b.configure(cursor) end
+ return b
+end
 local function policy(cursor)
  if backend.configure then backend.configure(cursor) end
- if cursor:get('hqos','global','enabled') ~= '1' then return {} end
+ if cursor:get('hqos','global','enabled') ~= '1' then shim.release(cursor); return {} end
+ -- 垫片：后端探测不到或前置条件不满足时自动降级/自动关硬件卸载，避免启动直接报错
+ backend = shim.ensure(cursor, backend, function() return cpu_backend(cursor) end)
+ if backend.configure then backend.configure(cursor) end
  if backend.name~='cpu' then
   local selected=cursor:get('hqos','global','interface') or 'lan'
   assert(selected=='lan' or selected=='br-lan', 'Interface selection requires the CPU backend; native hardware queues have no per-interface selector')
@@ -226,9 +235,10 @@ function M.get(mac)
 end
 function M.set(request)
  return locked(function()
-  local mac=macaddr(request.mac)
-  backend=select_backend(uci.cursor())
+  local probe_cursor=uci.cursor()
+  backend=shim.ensure(probe_cursor, select_backend(probe_cursor), function() return cpu_backend(probe_cursor) end)
   local cap=assert(backend.probe(),'Unsupported QoS kernel/platform')
+  local mac=macaddr(request.mac)
   local up=integer(request.upload,cap.max_rate,'upload rate')
   local down=integer(request.download,cap.max_rate,'download rate')
   local connections=integer(request.connections,65535,'connection limit')
