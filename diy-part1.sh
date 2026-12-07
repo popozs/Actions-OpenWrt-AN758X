@@ -8,6 +8,26 @@
 echo "=========================================="
 echo "拉取可选插件 (diy-part1.sh)"
 echo "=========================================="
+# ---------------------------------------------------------
+# 源码钉版（★ 2026-12-07 加的临时保护）
+# 上游 qwe-qaq/ponwrt 的 master 在 2026-12-07T15:07Z 被强推成 3af8f10「fork (#19)」，
+# 该提交新加的 patches-6.18 里 931-net-airoha-add-opt-in-PPE-binding-diagnostics 与
+# 931-net-airoha-fix-wan-ipv6-pppoe-flow-offload 互相冲突，内核阶段报
+#   Hunk #4 FAILED at 964 / Patch failed! / ERROR: target/linux failed to build
+# 因此钉回最后一次编译成功的提交 9289bfc（2026-12-06）。等上游按顺序重排补丁后可去掉本段。
+# 需要临时换版本：dispatch 时不用改，直接 `PIN_SRC_COMMIT=<sha>` 覆盖即可。
+PIN_SRC_COMMIT="${PIN_SRC_COMMIT:-9289bfc74a12d2fc79745cd0a847e5d58d6dc545}"
+if [ -d .git ]; then
+  CUR_SHA=$(git rev-parse HEAD 2>/dev/null || echo none)
+  if [ "$CUR_SHA" != "$PIN_SRC_COMMIT" ]; then
+    echo "--- 源码钉版: ${CUR_SHA:0:7} -> ${PIN_SRC_COMMIT:0:7} ---"
+    git fetch --depth=1 origin "$PIN_SRC_COMMIT" 2>&1 | tail -2
+    git checkout -q FETCH_HEAD || { echo "::error::源码钉版失败：无法切到 $PIN_SRC_COMMIT"; exit 1; }
+    echo "✅ 源码已切到 $(git rev-parse --short HEAD)"
+  else
+    echo "✅ 源码已是指定版本 ${PIN_SRC_COMMIT:0:7}"
+  fi
+fi
 PKG_DIR="package/custom"
 mkdir -p "$PKG_DIR"
 # 本 CI 仓库根目录（脚本随 checkout 一起下来，workflow 用绝对路径调用）
