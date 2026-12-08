@@ -62,6 +62,15 @@ if [ -f .config ]; then
   sed -i '/^CONFIG_PACKAGE_libffi=/d; /^# CONFIG_PACKAGE_libffi is not set/d' .config
   echo "CONFIG_PACKAGE_libffi=y           # python3 _ctypes 需要 ffi.h / libffi.pc" >> .config
   echo "✅ libffi 已加入 .config"
+
+  # UPnP / Lumen / HQoS：diy-part1.sh 已把对应包拷进 package/custom（或 clone），
+  # 这里在 defconfig 之前把包名写成 =y，避免被 defconfig 当无效符号剔除。
+  # 单机构件 workflow 后段会对这四个符号做硬校验（缺一个即 exit 1）。
+  for p in luci-app-upnp miniupnpd-nftables luci-app-lumen luci-app-hqos; do
+    sed -i "/^CONFIG_PACKAGE_${p}=/d; /^# CONFIG_PACKAGE_${p} is not set/d" .config
+    echo "CONFIG_PACKAGE_${p}=y" >> .config
+  done
+  echo "✅ UPnP / Lumen / HQoS 已加入 .config（全机型）"
 fi
 
 # ---------------------------------------------------------
