@@ -1,15 +1,22 @@
 #!/bin/sh
-# CUPS 过滤器：PDF / PostScript / JPEG / Apple Raster(URF) -> HP ZJS（LJ1018/1020/1022）
+# CUPS 过滤器：PDF / PostScript / JPEG / PNG / Apple Raster(URF) -> HP ZJS（LJ1018/1020/1022）
 #   ① 先喂固件（LJ1020 无闪存，每次作业都要重推 sihp1020.dl）
-#   ② PDF/PS/图片 走 mutool 光栅化；image/urf 走 urftopbm
-#   ③ 逐页调 foo2zjs 编码成 ZJS；几何尺寸从每页 PBM 头里读，A4/Letter 自适应
+#   ② 用 72dpi 低分辨率探针量出页面像素尺寸，反算“能装进纸张”的 dpi 再正式渲染
+#      · A4 文档算出正好 600dpi（与原行为一致）
+#      · 手机照片（1440x2566 之类）会被自动缩到 ~196dpi，不再溢出页面被 foo2zjs 拒收
+#   ③ image/urf 走 urftopbm（iOS 文档走这条路）
+#   ④ 逐页调 foo2zjs 编码成 ZJS；几何尺寸从每页 PBM 头里读
 # 调用约定：$1 job $2 user $3 title $4 copies $5 options $6 file
 
 MUTOOL=/usr/local/bin/mutool
 FOO2ZJS=/usr/local/bin/foo2zjs
 URFTOPDM=/usr/local/bin/urftopbm
+GREP=/bin/grep
 FIRMWARE=/usr/local/share/foo2zjs/sihp1020.dl
 RES=600
+# 600dpi 下可打印区域：A4 = 4960x7016，Letter = 5100x6600；取宽高上限做兜底
+MAXW=5100
+MAXH=7016
 
 log() { logger -t pdftozjs "$*" 2>/dev/null; }
 
@@ -21,16 +28,16 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 log "job=$1 file=$FILE opts=$5"
 
-# ① 固件
+# ① 固件（必须最先输出，且只输出一次）
 if [ -f "$FIRMWARE" ]; then
 	cat "$FIRMWARE"
 else
 	log "警告：缺固件 $FIRMWARE（断电后打不出来）"
 fi
 
-# ② 光栅化
-magic=$(head -c 7 "$FILE" 2>/dev/null)
-if [ "$magic" = "UNIRAST" ]; then
+# ② 判断是否 Apple Raster（只用 grep 判断，不依赖 hexdump）
+#    注意：CUPS 给过滤器的 PATH 很窄，hexdump 之类可能解析不到，判断逻辑务必用绝对路径的 grep + head
+if head -c 8 "$FILE" 2>/dev/null | "$GREP" -qa '^UNIRAST'; then
 	log "输入是 Apple Raster(URF)"
 	"$URFTOPDM" "$TMP/p" "$FILE" "$RES" 2>"$TMP/urf.err"
 	rc=$?
@@ -39,10 +46,31 @@ if [ "$magic" = "UNIRAST" ]; then
 		exit 1
 	fi
 else
-	"$MUTOOL" draw -q -F pbm -r "$RES" -o "$TMP/p%d.pbm" "$FILE" 2>"$TMP/mu.err"
+	# 72dpi 探针：mupdf 对 PDF 按 pt→px 换算，对位图按 72dpi 解释，都能量出真实页面尺寸
+	"$MUTOOL" draw -q -F pbm -r 72 -o "$TMP/probe%d.pbm" "$FILE" 2>"$TMP/mu.err"
+	if [ $? -ne 0 ]; then
+		log "mutool 探针失败: $(head -c 200 "$TMP/mu.err")"
+		exit 1
+	fi
+	PW=$(sed -n 2p "$TMP/probe1.pbm" | cut -d' ' -f1)
+	PH=$(sed -n 2p "$TMP/probe1.pbm" | cut -d' ' -f2)
+	if [ -z "$PW" ] || [ -z "$PH" ]; then
+		log "页面尺寸读取失败"
+		exit 1
+	fi
+	FIT=$(awk -v w="$PW" -v h="$PH" -v mw="$MAXW" -v mh="$MAXH" 'BEGIN{
+		rw = 72 * mw / w; rh = 72 * mh / h;
+		r = (rw < rh) ? rw : rh;
+		if (r > 600) r = 600;
+		if (r < 24) r = 24;
+		printf "%d", r + 0.5
+	}')
+	log "页面 ${PW}x${PH}pt/px → 按 ${FIT}dpi 渲染"
+	rm -f "$TMP"/probe*.pbm
+	"$MUTOOL" draw -q -F pbm -r "$FIT" -o "$TMP/p%d.pbm" "$FILE" 2>"$TMP/mu.err"
 	rc=$?
 	if [ $rc -ne 0 ]; then
-		log "mutool 失败 rc=$rc: $(head -c 200 "$TMP/mu.err")"
+		log "mutool 渲染失败 rc=$rc: $(head -c 200 "$TMP/mu.err")"
 		exit 1
 	fi
 fi
@@ -50,12 +78,19 @@ fi
 # ③ 逐页编码（几何从 PBM 头读：第 2 行是 "宽 高"）
 n=1
 while [ -f "$TMP/p$n.pbm" ]; do
-	set -- $(head -c 80 "$TMP/p$n.pbm" | sed -n '2p')
+	set -- $(head -c 80 "$TMP/p$n.pbm" | sed -n 2p)
 	W=$1; H=$2
 	[ -z "$W" ] || [ -z "$H" ] && { log "页 $n PBM 头异常[-$W-$H-]，用 A4 兜底"; W=4960; H=7016; }
-	# ZJS 宽度不能超过机型可打印宽度（600dpi 下 A4=4960、Letter=5100）
-	[ "$W" -gt 5200 ] && W=5200
-	"$FOO2ZJS" -r"${RES}x${RES}" -g"${W}x${H}" -p9 -z1 -P -L0 < "$TMP/p$n.pbm" || {
+	# 超出机型可打印范围就夹到上限：1~8 像素的舍入误差静默裁掉，超过才告警
+	if [ "$W" -gt "$MAXW" ]; then
+		[ "$W" -gt $((MAXW + 8)) ] && log "页 $n 宽度 $W 超过 $MAXW，已截断"
+		W=$MAXW
+	fi
+	if [ "$H" -gt "$MAXH" ]; then
+		[ "$H" -gt $((MAXH + 8)) ] && log "页 $n 高度 $H 超过 $MAXH，已截断"
+		H=$MAXH
+	fi
+	"$FOO2ZJS" -r"600x600" -g"${W}x${H}" -p9 -z1 -P -L0 < "$TMP/p$n.pbm" || {
 		log "foo2zjs 失败 page=$n geo=${W}x${H}"
 		exit 1
 	}

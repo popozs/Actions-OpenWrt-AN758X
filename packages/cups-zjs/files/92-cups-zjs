@@ -15,7 +15,6 @@ PreserveJobHistory No
 PreserveJobFiles No
 AutoPurgeJobs Yes
 MaxJobs 25
-MaxPrinterHistory 10
 RequestRoot /var/cups
 User root
 Group root
@@ -27,40 +26,43 @@ Listen /var/run/cups/cups.sock
 HostNameLookups Off
 KeepAlive On
 Browsing On
-BrowsingWebIF Yes
 BrowseLocalProtocols DNSSD
 DefaultShared Yes
 WebInterface Yes
 ServerAlias *
 DefaultAuthType Basic
-DefaultEncryption Never
+# 打印入口：内网 IPv4 + IPv6 全放行
+# ⚠ 千万别只写 IPv4 网段！iPhone 优先用 IPv6 连 cupsd，只列 192.168/10/172 会被判不匹配返回 403，
+#   iOS 界面上就显示“没有权限使用此打印机”，而错误日志里只有一行 cupsdSendHeader: code=403。
 <Location />
-  Order Allow,Deny
-  Allow From 127.0.0.1
-  Allow From 192.168.0.0/16
-  Allow From 10.0.0.0/8
-  Allow From 172.16.0.0/12
+  Order deny,allow
+  Allow all
 </Location>
+# Web 管理页：放开 IP 限制但仍要求管理员认证
 <Location /admin>
   AuthType Basic
-  AuthClass System
-  Order Allow,Deny
-  Allow From 127.0.0.1
-  Allow From 192.168.0.0/16
-  Allow From 10.0.0.0/8
-  Allow From 172.16.0.0/12
+  Order deny,allow
+  Allow all
   Require user @SYSTEM
 </Location>
 <Location /admin/conf>
   AuthType Basic
-  AuthClass System
-  Order Allow,Deny
-  Allow From 127.0.0.1
-  Allow From 192.168.0.0/16
-  Allow From 10.0.0.0/8
-  Allow From 172.16.0.0/12
+  Order deny,allow
+  Allow all
   Require user @SYSTEM
 </Location>
+# AirPrint 必需：内网免认证打印
+#   CUPS 内置默认策略对 Create-Job/Send-Document 要求 Require user @OWNER @SYSTEM，
+#   本机 lp 提交算 @LOCAL 能过，iOS 匿名远程提交会被 401 打回。
+<Policy default>
+  <Limit All>
+    Order deny,allow
+    Allow all
+  </Limit>
+  <Limit CUPS-Add-Modify-Printer CUPS-Delete-Printer CUPS-Add-Modify-Class CUPS-Delete-Class CUPS-Set-Default CUPS-Get-PPDs CUPS-Get-PPD>
+    Require user @SYSTEM
+  </Limit>
+</Policy>
 CONF
 
 mkdir -p /var/cups /var/log/cups

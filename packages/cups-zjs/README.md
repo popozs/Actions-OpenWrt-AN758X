@@ -104,3 +104,86 @@ URF 解码依据（反向工程，与 qpdf 版 urftopdf 一致）：
 - `adminurl` 别用 avahi 的 `%h` 通配，主机名解析不稳会变成 `xxx (none-2)`；直接写内网 IP（脚本按 `uci get network.lan.ipaddr` 生成）。
 - CUPS 必须以 `User root` 跑，非 root 打不开 `/dev/usb/lp0`。
 - 别把大二进制放 `/tmp` 再 `apk add`：tmpfs 上堆几十 MB 会把内存不足的机型搞重启（实测踩过）。
+
+## iOS 能发现、能提交，但"没有权限 / 打不出来"的两级排查（实测记录）
+
+### 第一级：403 —— 白名单只写了 IPv4
+
+日志特征（`LogLevel debug` 下 `error_log`）：
+
+```
+[Client 26] Accepted from [v1.2409:8a4c:...:682c]:49611 (IPv6)
+[Client 26] POST /printers/HP1020-AirPrint HTTP/1.1
+[Client 26] No authentication data provided.
+[Client 26] cupsdSendHeader: code=403
+```
+
+iPhone 优先用 **IPv6** 连 cupsd，而 `<Location />` 里只列了 `192.168/16`、`10/8`、`172.16/12`，
+IPv6 客户端一律不匹配 → 403 → iOS 中文提示“没有权限使用此打印机”。
+这种 403 **不会**进 `access_log`（只在 `error_log` 里），容易误判成“手机根本没连”。
+
+修法：`<Location />` 与 `<Policy default>` 的 `<Limit All>` 都用 `Order deny,allow` + `Allow all`，
+管理员操作（`CUPS-Add-Modify-Printer` 等）单独保留 `Require user @SYSTEM`。
+
+### 第二级：作业进队列但 `foo2zjs` 失败 —— 照片被按 72dpi 放大
+
+日志特征：
+
+```
+pdftozjs: foo2zjs 失败 page=1 geo=5200x18000
+```
+
+手机打印**照片**发的是 `image/jpeg`（文件头 `ff d8 ff e0 … JFIF`），不是 URF。
+mupdf 把位图当 72dpi 页面，直接用 `-r 600` 渲染会把 1440×2566 的照片放大成 12000×21383，
+远超 A4@600dpi 的 4960×7016，`foo2zjs` 直接罢工；作业失败后 usb 后端还会吊死，把后面所有作业堵住。
+
+修法：两段式渲染（`pdftozjs` 现在的做法）
+
+```
+mutool draw -r 72  →  量出页面像素 W×H
+FIT = round(72 × min(5100/W, 7016/H))，封顶 600
+mutool draw -r $FIT →  正式渲染
+```
+
+- A4 的 PDF：595×842pt → 算出正好 **600dpi**，与原行为完全一致；
+- 手机照片：1440×2566 → 算出 **196dpi** → 3920×6986，正好装进 A4。
+
+### 判断输入类型的坑
+
+`pdftozjs` 原先用 `hexdump` 取魔数，但 **CUPS 给过滤器的 PATH 很窄**，`hexdump` 解析不到，
+魔数取空 → JPEG 被当成文档走 600dpi 分支 → 内存爆掉 `mutool rc=1`。
+现在只用 `head -c 8 | /bin/grep -qa '^UNIRAST'` 判断 URF，其余一律走上面的两段式。
+
+### 设备层：LJ1020 被中断的作业噎住后必须断电
+
+作业中途失败/被 `kill -9` 几次之后，后端会一直：
+
+```
+[Job 13] libusb_get_device_list=5
+[Job 13] STATE: +connecting-to-device
+[Job 13] Waiting for printer to become available.
+```
+
+`lsusb` 仍能看到 `03f0:2b17`，但数据通道打不开。以下三种软复位**都无效**（已试）：
+
+- `echo 3-1 > /sys/bus/usb/drivers/usb/unbind` 再 `bind`
+- `echo 0 > .../3-1/bConfigurationValue` 再写 `1`
+- `authorized` 置 0 再置 1
+
+唯一有效的是**给打印机断电重启**（或拔掉打印机侧 USB 线 5 秒再插回）。
+重启后设备号会从 `Bus 003 Device 002` 变成 `003`，`lpstat` 立刻恢复正常。
+
+## 验证手段（不依赖任何 Apple 设备）
+
+用裸 IPP 报文从 PC 打服务端，**关键是 8 字节头之后必须补 `0x01` operation-attributes-tag**，
+漏了 CUPS 一律回 `0x0400 client-error-bad-request`（会误判成“缺 attributes-charset”）：
+
+```
+POST /printers/HP1020-AirPrint HTTP/1.1
+Content-Type: application/ipp
+字节流：01 01 <op:2> 00 00 00 01 | 01 | 47 "attributes-charset" "utf-8" |
+        48 "attributes-natural-language" "en" | 45 "printer-uri" <ipp://ip:631/printers/HP1020-AirPrint> | 03
+```
+
+`Get-Printer-Attributes`(0x000B) 与匿名 `Create-Job`(0x0005) 都应返回 `0x0000`。
+IPv4 与 IPv6 两个地址都要各测一次（只测 IPv4 会漏掉上面那个 403）。
