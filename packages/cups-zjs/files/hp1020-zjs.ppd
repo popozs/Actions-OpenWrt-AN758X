@@ -1,6 +1,6 @@
 *PPD-Adobe: "4.3"
 *FormatVersion: "4.3"
-*FileVersion: "1.2"
+*FileVersion: "1.3"
 *LanguageVersion: English
 *LanguageEncoding: ISOLatin1
 *PCFileName: "HP1020Z.PPD"
@@ -48,6 +48,12 @@
 *DefaultDuplex: None
 *Duplex None/Off: ""
 *CloseUI: *Duplex
+*OpenUI *ColorModel/Color Model: PickOne
+*OrderDependency: 10 AnySetup *ColorModel
+*DefaultColorModel: Gray
+*ColorModel Gray/Grayscale (photo): "<</cupsColorSpace 3/cupsBitsPerColor 1>>setpagedevice"
+*ColorModel LineArt/Black and White (text): "<</cupsColorSpace 3/cupsBitsPerColor 1>>setpagedevice"
+*CloseUI: *ColorModel
 *DefaultImageableArea: A4
 *ImageableArea A4: "18 18 577 824"
 *ImageableArea A5: "18 18 401 577"

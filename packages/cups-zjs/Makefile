@@ -5,7 +5,7 @@
 #   LJ1018/1020/1022 是 GDI 机型，只认 HP 私有 ZJS 指令流，且**无闪存**，
 #   每次上电都要先把固件（sihp1020.dl）推给它。iOS/Android 的 AirPrint 只发 PDF，
 #   所以必须有「PDF → PBM → ZJS」这条链路，本包把三段全带上：
-#     mutool   : PDF/PostScript → PBM 位图（mupdf 1.26.3，aarch64-musl 静态，仅依赖 libc.so）
+#     mutool   : PDF/PostScript → 位图（灰阶 PGM 或 PBM，mupdf 1.26.3，aarch64-musl 静态）
 #     foo2zjs  : PBM → ZJS 指令流（ghostscript 方案的两个 feed 都没有，故不用）
 #     pdftozjs : CUPS 过滤器，串起「喂固件 → 光栅化 → 逐页编码」
 #
@@ -42,6 +42,7 @@ define Package/cups-zjs/install
 	$(INSTALL_BIN) ./files/mutool $(1)/usr/local/bin/mutool
 	$(INSTALL_BIN) ./files/foo2zjs $(1)/usr/local/bin/foo2zjs
 	$(INSTALL_BIN) ./files/urftopbm $(1)/usr/local/bin/urftopbm
+	$(INSTALL_BIN) ./files/pgm2pbm $(1)/usr/local/bin/pgm2pbm
 	$(INSTALL_DIR) $(1)/usr/local/share/foo2zjs
 	$(INSTALL_DATA) ./files/sihp1020.dl $(1)/usr/local/share/foo2zjs/sihp1020.dl
 	$(INSTALL_DIR) $(1)/usr/lib/cups/filter

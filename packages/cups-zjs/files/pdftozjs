@@ -4,17 +4,21 @@
 #   ② 用 72dpi 低分辨率探针量出页面像素尺寸，反算“能装进纸张”的 dpi 再正式渲染
 #      · A4 文档算出正好 600dpi（与原行为一致）
 #      · 手机照片（1440x2566 之类）会被自动缩到 ~196dpi，不再溢出页面被 foo2zjs 拒收
-#   ③ image/urf 走 urftopbm（iOS 文档走这条路）
-#   ④ 逐页调 foo2zjs 编码成 ZJS；几何尺寸从每页 PBM 头里读
+#   ③ 灰度档位（PPD 的 ColorModel，命令行 lp -o ColorModel=... 可选）：
+#      · Gray    默认，mutool 出 8 位灰阶 → pgm2pbm Floyd–Steinberg 抖动（照片/渐变）
+#      · LineArt 纯黑白硬阈值（文字/线条/表格，无抖动噪点、边缘锐利）
+#   ④ image/urf 走 urftopbm（iOS 文档走这条路，URF 自带位深，不再二次抖动）
+#   ⑤ 逐页调 foo2zjs 编码成 ZJS；几何尺寸从每页 PBM 头里读
 # 调用约定：$1 job $2 user $3 title $4 copies $5 options $6 file
 
 MUTOOL=/usr/local/bin/mutool
 FOO2ZJS=/usr/local/bin/foo2zjs
 URFTOPDM=/usr/local/bin/urftopbm
+PGM2PBM=/usr/local/bin/pgm2pbm
 GREP=/bin/grep
 FIRMWARE=/usr/local/share/foo2zjs/sihp1020.dl
 RES=600
-# 各纸张在 600dpi 下的可打印像素（含四边留白外的整页）：
+# 各纸张在 600dpi 下的可打印像素（含 0.25 英寸边距外的整页）：
 #   A5 = 148x210mm → 3496x4960    A4 = 210x297mm → 4960x7016
 #   Letter → 5100x6600            Legal → 5100x8400
 
@@ -38,6 +42,13 @@ case "$5" in
 esac
 log "纸张 ${BOXNAME} 版心 ${BOXW}x${BOXH}"
 
+# 灰度档位
+DMODE=fs; DNAME="灰度(FS 抖动)"
+case "$5" in
+	*ColorModel=LineArt*) DMODE=th; DNAME="纯黑白(硬阈值)" ;;
+esac
+log "档位 ${DNAME}"
+
 # ① 固件（必须最先输出，且只输出一次）
 if [ -f "$FIRMWARE" ]; then
 	cat "$FIRMWARE"
@@ -45,8 +56,7 @@ else
 	log "警告：缺固件 $FIRMWARE（断电后打不出来）"
 fi
 
-# ② 判断是否 Apple Raster（只用 grep 判断，不依赖 hexdump）
-#    注意：CUPS 给过滤器的 PATH 很窄，hexdump 之类可能解析不到，判断逻辑务必用绝对路径的 grep + head
+# ② 判断是否 Apple Raster（只用 grep 判断，避免依赖 hexdump 的路径与格式）
 if head -c 8 "$FILE" 2>/dev/null | "$GREP" -qa '^UNIRAST'; then
 	log "输入是 Apple Raster(URF)"
 	"$URFTOPDM" "$TMP/p" "$FILE" "$RES" 2>"$TMP/urf.err"
@@ -64,6 +74,7 @@ else
 	fi
 	PW=$(sed -n 2p "$TMP/probe1.pbm" | cut -d' ' -f1)
 	PH=$(sed -n 2p "$TMP/probe1.pbm" | cut -d' ' -f2)
+	NP=$(ls "$TMP" | "$GREP" -c '^probe.*\.pbm$')
 	if [ -z "$PW" ] || [ -z "$PH" ]; then
 		log "页面尺寸读取失败"
 		exit 1
@@ -75,14 +86,22 @@ else
 		if (r < 24) r = 24;
 		printf "%d", r + 0.5
 	}')
-	log "页面 ${PW}x${PH}pt/px → 按 ${FIT}dpi 渲染"
+	log "页面 ${PW}x${PH}pt/px 共 ${NP} 页 → 按 ${FIT}dpi 渲染"
 	rm -f "$TMP"/probe*.pbm
-	"$MUTOOL" draw -q -F pbm -r "$FIT" -o "$TMP/p%d.pbm" "$FILE" 2>"$TMP/mu.err"
-	rc=$?
-	if [ $rc -ne 0 ]; then
-		log "mutool 渲染失败 rc=$rc: $(head -c 200 "$TMP/mu.err")"
-		exit 1
-	fi
+	# 逐页渲染：mutool 出 8 位灰阶 → 管道 → pgm2pbm 按档位下采成 1 位
+	# 逐页做是为了不把整份文档的 35MB/页 灰阶图堆在 tmpfs 上（路由器内存小）
+	n=1
+	while [ "$n" -le "$NP" ]; do
+		: > "$TMP/mu.err"
+		"$MUTOOL" draw -q -F pgm -r "$FIT" -o - "$FILE" "$n" 2>>"$TMP/mu.err" \
+			| "$PGM2PBM" -d "$DMODE" > "$TMP/p$n.pbm"
+		rc=$?
+		if [ $rc -ne 0 ] || [ ! -s "$TMP/p$n.pbm" ]; then
+			log "渲染失败 页 $n rc=$rc: $(head -c 200 "$TMP/mu.err")"
+			exit 1
+		fi
+		n=$((n + 1))
+	done
 fi
 
 # ③ 逐页编码（几何从 PBM 头读：第 2 行是 "宽 高"）

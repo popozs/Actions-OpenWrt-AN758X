@@ -7,9 +7,10 @@ HP LaserJet **1018 / 1020 / 1022**（GDI 主机型，HP 私有 ZJS 指令流）�
 
 | 路径 | 内容 |
 |---|---|
-| `/usr/local/bin/mutool` | mupdf 1.26.3 精简版，PDF/PS → PBM |
+| `/usr/local/bin/mutool` | mupdf 1.26.3 精简版，PDF/PS → 灰阶 PGM / 位图 |
 | `/usr/local/bin/foo2zjs` | PBM → ZJS 指令流 |
 | `/usr/local/bin/urftopbm` | Apple Raster(image/urf) → PBM，42KB，纯 C 无依赖 |
+| `/usr/local/bin/pgm2pbm` | 8 位 PGM → 1 位 PBM，FS 抖动 / 硬阈值两档，42KB，纯 C |
 | `/usr/local/share/foo2zjs/sihp1020.dl` | 打印机固件（每次作业前重推，机器无闪存） |
 | `/usr/lib/cups/filter/pdftozjs` | CUPS 过滤器：喂固件 → 光栅化 600dpi → 逐页编码 |
 | `/usr/share/cups/model/hp1020-zjs.ppd` | 队列 PPD，`*cupsFilter` 指向 pdftozjs |
@@ -222,3 +223,31 @@ page_log: ... test-cn.pdf A5
 
 以后要加别的尺寸（A6、B5、信封），只改 PPD 的 `*PageSize` / `*PageRegion` /
 `*ImageableArea` / `*PaperDimension` 四处，再到 `pdftozjs` 的 `case` 里补一行版心即可。
+
+## 灰度档：`ColorModel` = Gray / LineArt
+
+机器只有 1 位点阵能力，中间调怎么压掉决定了观感。PPD 里开了两档：
+
+| ColorModel | 做法 | 适合 |
+|---|---|---|
+| `Gray`（默认） | mutool 出 8 位灰阶 → `pgm2pbm -d fs` Floyd–Steinberg 误差扩散 | 照片、渐变、有灰底的名片/票据 |
+| `LineArt` | mutool 出 8 位灰阶 → `pgm2pbm -d th -t 128` 硬阈值 | 纯文字、表格、线条图，无抖动噪点、笔画最锐 |
+
+```
+lp -d HP1020-AirPrint file.pdf                    # Gray
+lp -d HP1020-AirPrint -o ColorModel=LineArt a.pdf  # 纯黑白
+```
+
+实现要点（改之前先看）：
+
+1. `pdftozjs` 只从 `$5` 里 `*ColorModel=LineArt*` 判断档位，其它一律当 Gray。
+2. 渲染改成**逐页**：`mutool draw -F pgm -o - file N | pgm2pbm -d $DMODE > pN.pbm`。
+   不一次性出全部页，是因为 A4@600dpi 的灰阶图 **35MB/页**，堆在 tmpfs 上会把小内存机型吃掉；
+   管道直出连临时文件都省了。
+3. 探针仍用 `-F pbm -r 72`（只量尺寸，越快越好），页数取 `probe*.pbm` 的个数。
+4. URF 那条路（iOS 文档）不动：URF 自带位深，`urftopbm` 已经出 1 位图，再抖动只会脏。
+5. `-o -` 是 mupdf 写标准输出的写法，`mudraw.c` 里 `output[0]=='-'` 走 `fz_stdout`。
+
+注意：iOS 打印对话框**不显示**这个选项——它只对声明了彩色的设备显示颜色/质量控件，
+而 LJ1020 是单色机，CUPS 报 `print-color-mode-supported = monochrome`。
+这档位在 CUPS Web UI（打印机 → 设置默认选项）、macOS 的打印面板、以及 `lp -o` 上都可用。
