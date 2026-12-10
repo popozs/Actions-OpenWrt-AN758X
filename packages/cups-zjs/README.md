@@ -99,7 +99,8 @@ URF 解码依据（反向工程，与 qpdf 版 urftopdf 一致）：
 
 ## 已知坑
 
-- AirPrint 广播里**绝不能写 `URF=`**：写了 iOS 会改发 URF 光栅，`pdftozjs` 处理不了，表现为"能发现、发过去卡住"。
+- 反过来也别**擅自删 `URF=`**：删了 iOS 直接看不到打印机（踩过，就是“手机提示找不到隔空打印机”）。
+  正确做法是留着 URF，同时保证 `pdftozjs` 能解 `image/urf` —— `urftopbm` 就是干这个的。
 - `adminurl` 别用 avahi 的 `%h` 通配，主机名解析不稳会变成 `xxx (none-2)`；直接写内网 IP（脚本按 `uci get network.lan.ipaddr` 生成）。
 - CUPS 必须以 `User root` 跑，非 root 打不开 `/dev/usb/lp0`。
 - 别把大二进制放 `/tmp` 再 `apk add`：tmpfs 上堆几十 MB 会把内存不足的机型搞重启（实测踩过）。
