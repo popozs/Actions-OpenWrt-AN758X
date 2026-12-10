@@ -1,0 +1,59 @@
+#!/bin/sh
+# CUPS 过滤器：PDF/PostScript/JPEG -> HP ZJS（HP LaserJet 1018/1020/1022）
+#   mutool 负责光栅化，foo2zjs 负责 ZJS 编码
+#   LJ1020 无闪存，固件（sihp1020.dl）必须每次作业前重发
+# 调用约定：$1 job-id $2 user $3 title $4 copies $5 options $6 file
+
+MUTOOL=/usr/local/bin/mutool
+FOO2ZJS=/usr/local/bin/foo2zjs
+FIRMWARE=/usr/local/share/foo2zjs/sihp1020.dl
+RES=600
+GEO=4960x7016
+
+log() { logger -t pdftozjs "$*" 2>/dev/null || true; }
+
+FILE="$6"
+if [ -z "$FILE" ] || [ "$FILE" = "-" ]; then
+	FILE=/dev/stdin
+fi
+
+TMP=$(mktemp -d /tmp/zjs.XXXXXX) || { log "mktemp 失败"; exit 1; }
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+log "job=$1 file=$FILE opts=$5"
+
+[ -x "$MUTOOL" ] || { log "缺少 $MUTOOL"; exit 1; }
+[ -x "$FOO2ZJS" ] || { log "缺少 $FOO2ZJS"; exit 1; }
+
+# 1) 先喂固件
+if [ -f "$FIRMWARE" ]; then
+	cat "$FIRMWARE"
+else
+	log "警告：找不到固件 $FIRMWARE（打印机断电后无法出纸）"
+fi
+
+# 2) 光栅化
+"$MUTOOL" draw -q -F pbm -r "$RES" -o "$TMP/p%d.pbm" "$FILE" 2>"$TMP/mu.err"
+rc=$?
+if [ $rc -ne 0 ]; then
+	log "mutool 失败 rc=$rc: $(head -c 200 "$TMP/mu.err")"
+	exit 1
+fi
+
+# 3) 逐页编码
+n=1
+while [ -f "$TMP/p$n.pbm" ]; do
+	"$FOO2ZJS" -r"${RES}x${RES}" -g"$GEO" -p9 -z1 -P -L0 < "$TMP/p$n.pbm" || {
+		log "foo2zjs 失败 page=$n"
+		exit 1
+	}
+	n=$((n + 1))
+done
+
+if [ "$n" = "1" ]; then
+	log "没有可用页面"
+	exit 1
+fi
+
+log "完成：$((n - 1)) 页"
+exit 0

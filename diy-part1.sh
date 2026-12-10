@@ -70,6 +70,9 @@ ADD_XXEASYMESH=true    # XxEasyMesh：预编译 aarch64 守护进程 + LuCI 界�
                         #   源是本仓库 packages/xxeasymesh 与 packages/luci-app-xxeasymesh
                         #   （不走 git clone：上游只发 tar.gz，没有源码仓）
                         #   ⚠ 二进制 7.4 MiB，rootfs 会实打实变大，机型上装不下就关掉
+ADD_CUPSZJS=true       # cups-zjs：HP LJ1018/1020/1022（GDI/ZJS）CUPS 驱动，包预置在 packages/
+                        #   含 mutool(PDF→PBM) + foo2zjs(PBM→ZJS) + sihp1020.dl 固件 + pdftozjs 过滤器
+                        #   ★只有 config 里 CONFIG_PACKAGE_cups-zjs=y 的机型才会装进固件，不影响其他机型
 # 以下开关可被环境变量覆盖（: ${VAR:=默认}）；选「不拉仓库」时 workflow 注入 ADD_FTTR=false
 : "${ADD_FTTR:=true}"       # FTTR 全家桶总开关（下面的子开关都受它管）★H3C / AN4475 两平台共用
 : "${ADD_FMCS:=true}"       # h3c-fmcs：Micro-OLT FPGA 内核驱动（kmod-h3c-fmcs）★仅 HM2004-DU
@@ -166,6 +169,28 @@ if [ "$ADD_HQOS" = "true" ]; then
   rm -rf "$PKG_DIR/luci-app-hqos"
   cp -a "$SRC" "$PKG_DIR/luci-app-hqos"
   echo "✅ 已拷贝: luci-app-hqos  (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/luci-app-hqos/Makefile" | sed 's/PKG_VERSION:=//'))"
+fi
+
+# =========================================================
+# cups-zjs —— HP LJ1018/1020/1022 (GDI/ZJS) 的 CUPS 打印支持
+#   预编译 aarch64-musl 二进制随本仓库走（packages/cups-zjs），不走 clone：
+#   mupdf 要打补丁、传交叉 LD/AR、关 ICC 才编得出来，现场编不可控。
+#   ★包本身装不装由 configs/*.config 里的 CONFIG_PACKAGE_cups-zjs 决定；
+#     这里只是把包放进 package/custom 让构建系统能看见它。
+# =========================================================
+if [ "$ADD_CUPSZJS" = "true" ]; then
+  SRC="$REPO_DIR/packages/cups-zjs"
+  if [ ! -f "$SRC/Makefile" ]; then
+    echo "::error::$SRC/Makefile 不存在（仓库里没带 packages/cups-zjs？）"
+    exit 1
+  fi
+  if [ ! -s "$SRC/files/mutool" ] || [ ! -s "$SRC/files/foo2zjs" ]; then
+    echo "::error::packages/cups-zjs/files 下的二进制缺失（mutool / foo2zjs）"
+    exit 1
+  fi
+  rm -rf "$PKG_DIR/cups-zjs"
+  cp -a "$SRC" "$PKG_DIR/cups-zjs"
+  echo "✅ 已拷贝: cups-zjs  (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/cups-zjs/Makefile" | sed 's/PKG_VERSION:=//'))"
 fi
 
 # =========================================================

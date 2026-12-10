@@ -1,0 +1,140 @@
+#!/bin/sh
+# 首启部署（install 后第一次开机由 /etc/uci-defaults 机制执行，跑完自动删除）
+# 作用：CUPS 基础配置 → 建 HP1020-AirPrint 队列 → AirPrint 广播 → 启服务
+# 手动重跑：sh /etc/uci-defaults/92-cups-zjs（脚本已删的话从包文件里取）
+log() { logger -t cups-zjs "$*" 2>/dev/null; }
+
+# ---- 1. cupsd.conf：监听全网、放行内网、以 root 身份跑（USB 设备节点必需）----
+# 整份覆盖，避免在发行版默认文件里做脆弱的行内 sed
+cat > /etc/cups/cupsd.conf <<'CONF'
+AccessLog /var/log/cups/access_log
+ErrorLog /var/log/cups/error_log
+LogLevel warn
+PageLog /var/log/cups/page_log
+PreserveJobHistory No
+PreserveJobFiles No
+AutoPurgeJobs Yes
+MaxJobs 25
+MaxPrinterHistory 10
+RequestRoot /var/cups
+User root
+Group root
+RIPCache auto
+TempDir /var/cups
+Port 631
+Listen 0.0.0.0:631
+Listen /var/run/cups/cups.sock
+HostNameLookups Off
+KeepAlive On
+Browsing On
+BrowsingWebIF Yes
+BrowseLocalProtocols DNSSD
+DefaultShared Yes
+WebInterface Yes
+ServerAlias *
+DefaultAuthType Basic
+DefaultEncryption Never
+<Location />
+  Order Allow,Deny
+  Allow From 127.0.0.1
+  Allow From 192.168.0.0/16
+  Allow From 10.0.0.0/8
+  Allow From 172.16.0.0/12
+</Location>
+<Location /admin>
+  AuthType Basic
+  AuthClass System
+  Order Allow,Deny
+  Allow From 127.0.0.1
+  Allow From 192.168.0.0/16
+  Allow From 10.0.0.0/8
+  Allow From 172.16.0.0/12
+  Require user @SYSTEM
+</Location>
+<Location /admin/conf>
+  AuthType Basic
+  AuthClass System
+  Order Allow,Deny
+  Allow From 127.0.0.1
+  Allow From 192.168.0.0/16
+  Allow From 10.0.0.0/8
+  Allow From 172.16.0.0/12
+  Require user @SYSTEM
+</Location>
+CONF
+
+mkdir -p /var/cups /var/log/cups
+
+# ---- 2. 找打印机，建队列（PPD 里已挂 pdftozjs 过滤器）----
+DEV=""
+[ -x /usr/lib/cups/backend/usb ] && DEV=$(/usr/lib/cups/backend/usb 2>/dev/null | awk '/LaserJet/ {print $2}' | head -1)
+[ -n "$DEV" ] || DEV="usb://HP/LaserJet%201020?serial=S43L0Y4"
+log "device=$DEV"
+
+if command -v lpadmin >/dev/null 2>&1; then
+	lpadmin -p HP1020-AirPrint -E -v "$DEV" \
+		-P /usr/share/cups/model/hp1020-zjs.ppd \
+		-D "HP LaserJet 1020 (AirPrint)" -L "PonWrt CUPS" \
+		-o printer-is-shared=true >/dev/null 2>&1
+	cupsenable HP1020-AirPrint >/dev/null 2>&1
+	cupsaccept HP1020-AirPrint >/dev/null 2>&1
+	# raw 队列留给 Windows（PC 侧驱动自带 ZJS，直发原始数据）
+	lpadmin -p HP1020 -E -v "$DEV" -m raw \
+		-D "HP LaserJet 1020 (raw)" -L "PonWrt CUPS" \
+		-o printer-is-shared=true >/dev/null 2>&1
+	cupsenable HP1020 >/dev/null 2>&1
+	cupsaccept HP1020 >/dev/null 2>&1
+	cupsctl --share-printers >/dev/null 2>&1
+	log "队列 HP1020-AirPrint / HP1020 已就绪"
+else
+	log "警告：找不到 lpadmin，cups-client 没装上？"
+fi
+
+# ---- 3. AirPrint 广播（avahi，仅 br-lan）----
+IP=$(uci -q get network.lan.ipaddr)
+[ -z "$IP" ] && IP=$(ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -1)
+[ -z "$IP" ] && IP=192.168.99.254
+mkdir -p /etc/avahi/services
+cat > /etc/avahi/services/airprint-hp1020.service <<SVC
+<?xml version="1.0" standalone='no'?><!--*-nxml-*-->
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name>HP LaserJet 1020 (PonWrt)</name>
+  <service>
+    <type>_ipp._tcp</type>
+    <subtype>_universal._sub._ipp._tcp</subtype>
+    <port>631</port>
+    <txt-record>txtvers=1</txt-record>
+    <txt-record>qtotal=1</txt-record>
+    <txt-record>rp=printers/HP1020-AirPrint</txt-record>
+    <txt-record>ty=HP LaserJet 1020</txt-record>
+    <txt-record>product=(HP LaserJet 1020)</txt-record>
+    <txt-record>note=PonWrt CUPS AirPrint</txt-record>
+    <txt-record>adminurl=http://$IP:631/printers/HP1020-AirPrint</txt-record>
+    <txt-record>pdl=application/pdf</txt-record>
+    <txt-record>Color=F</txt-record>
+    <txt-record>Duplex=F</txt-record>
+    <txt-record>usb_MFG=Hewlett-Packard</txt-record>
+    <txt-record>usb_MDL=HP LaserJet 1020</txt-record>
+    <txt-record>kind=document,envelope,photo</txt-record>
+    <txt-record>priority=10</txt-record>
+  </service>
+</service-group>
+SVC
+# ⚠ 千万不要在这里加 URF=…：写了 URF，iOS 会改用 URF 光栅发送，pdftozjs 处理不了
+
+CFG=/etc/avahi/avahi-daemon.conf
+if [ -f "$CFG" ] && ! grep -q '^allow-interfaces' "$CFG"; then
+	[ -f "$CFG.bak" ] || cp -f "$CFG" "$CFG.bak"
+	sed -i '/^\[server\]/a allow-interfaces=br-lan' "$CFG"
+	sed -i 's/^use-ipv6=yes/use-ipv6=no/' "$CFG"
+fi
+
+# ---- 4. 自启 + 立即生效 ----
+for s in cupsd avahi-daemon; do
+	[ -x "/etc/init.d/$s" ] && /etc/init.d/$s enable >/dev/null 2>&1
+done
+[ -x /etc/init.d/cupsd ] && /etc/init.d/cupsd restart >/dev/null 2>&1
+[ -x /etc/init.d/avahi-daemon ] && /etc/init.d/avahi-daemon restart >/dev/null 2>&1
+
+exit 0
