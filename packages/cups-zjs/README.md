@@ -72,7 +72,7 @@ Apple 设备**不会**发现所有 `_ipp._tcp`，只发现声明了 URF 能力�
 
 ```
 pdl=application/pdf,image/urf,image/jpeg     # 必须含 image/urf
-URF=W8,SRGB24,CP1,RS600,DM1                  # 少了这一键，iOS 列表直接空
+URF=W8,SRGB24,CP1,RS300-600,DM1            # 少了这一键，iOS 列表直接空
 UUID=<RFC4122>                               # 多 AP/Mesh 下防重复实例
 ```
 

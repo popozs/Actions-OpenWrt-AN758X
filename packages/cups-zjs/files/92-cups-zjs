@@ -114,7 +114,7 @@ cat > /etc/avahi/services/airprint-hp1020.service <<SVC
     <txt-record>note=PonWrt CUPS AirPrint</txt-record>
     <txt-record>adminurl=http://$IP:631/printers/HP1020-AirPrint</txt-record>
     <txt-record>pdl=application/pdf,image/urf,image/jpeg</txt-record>
-    <txt-record>URF=W8,SRGB24,CP1,RS600,DM1</txt-record>
+    <txt-record>URF=W8,SRGB24,CP1,RS300-600,DM1</txt-record>
     <txt-record>UUID=$UUID</txt-record>
     <txt-record>Color=F</txt-record>
     <txt-record>Duplex=F</txt-record>
@@ -127,7 +127,7 @@ cat > /etc/avahi/services/airprint-hp1020.service <<SVC
 SVC
 # ⚠ URF 键不能省：Apple 设备只发现「声明支持 URF」的 IPP 打印机，
 #   少了它 iOS 列表里就是空的（"找不到隔空打印机"）。pdl 里必须带 image/urf。
-#   URF 值按实际解码能力写：W8(8bit灰度) SRGB24(24bit) CP1(单份) RS600(600dpi) DM1(单面)。
+#   URF 值按实际解码能力写：W8(8bit灰度) SRGB24(24bit) CP1(单份) RS300-600(300/600dpi，300 会被 2 倍放大到 600) DM1(单面)。
 #   pdftozjs 遇到 image/urf 会调 urftopbm 转 PBM，所以这条链是通的。
 
 CFG=/etc/avahi/avahi-daemon.conf
