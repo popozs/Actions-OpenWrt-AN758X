@@ -187,3 +187,38 @@ Content-Type: application/ipp
 
 `Get-Printer-Attributes`(0x000B) 与匿名 `Create-Job`(0x0005) 都应返回 `0x0000`。
 IPv4 与 IPv6 两个地址都要各测一次（只测 IPv4 会漏掉上面那个 403）。
+
+## 纸张列表（iOS 打印对话框里能选什么，只由 PPD 决定）
+
+iOS 的纸张下拉完全来自 CUPS 的 `media-supported`，而它由 PPD 的 `*PageSize` 决定。
+原 PPD 只有 A4/Letter/Legal，所以手机上就**看不到 A5**（用户实际遇到的）。
+
+现在 PPD 里加了 A5，`Get-Printer-Attributes` 返回：
+
+```
+media-supported = iso_a4_210x297mm, iso_a5_148x210mm, na_letter_8.5x11in, na_legal_8.5x14in
+```
+
+A5 = 148×210mm = 419.53×595.28pt，600dpi 下是 **3496×4960** 像素。
+
+`pdftozjs` 也改成**跟着所选纸张排版**：从 `$5` 里解析 `media=`/`PageSize=`，
+按 A5/A4/Letter/Legal 各自的版心做适配渲染：
+
+| 纸张 | 600dpi 版心 |
+|---|---|
+| A5 | 3496 × 4960 |
+| A4 | 4960 × 7016 |
+| Letter | 5100 × 6600 |
+| Legal | 5100 × 8400 |
+
+实测 `lp -o media=A5 test-cn.pdf`：
+
+```
+pdftozjs: 纸张 A5 版心 3496x4960
+pdftozjs: 页面 595x842pt/px → 按 423dpi 渲染   # A4 内容缩到 A5
+pdftozjs: 完成：2 页
+page_log: ... test-cn.pdf A5
+```
+
+以后要加别的尺寸（A6、B5、信封），只改 PPD 的 `*PageSize` / `*PageRegion` /
+`*ImageableArea` / `*PaperDimension` 四处，再到 `pdftozjs` 的 `case` 里补一行版心即可。

@@ -1,6 +1,6 @@
 *PPD-Adobe: "4.3"
 *FormatVersion: "4.3"
-*FileVersion: "1.1"
+*FileVersion: "1.2"
 *LanguageVersion: English
 *LanguageEncoding: ISOLatin1
 *PCFileName: "HP1020Z.PPD"
@@ -21,6 +21,7 @@
 *OrderDependency: 10 AnySetup *PageSize
 *DefaultPageSize: A4
 *PageSize A4/A4: "<</PageSize[595.28 841.89]>>setpagedevice"
+*PageSize A5/A5: "<</PageSize[419.53 595.28]>>setpagedevice"
 *PageSize Letter/US Letter: "<</PageSize[612 792]>>setpagedevice"
 *PageSize Legal/US Legal: "<</PageSize[612 1008]>>setpagedevice"
 *CloseUI: *PageSize
@@ -28,6 +29,7 @@
 *OrderDependency: 10 AnySetup *PageRegion
 *DefaultPageRegion: A4
 *PageRegion A4/A4: "<</PageSize[595.28 841.89]>>setpagedevice"
+*PageRegion A5/A5: "<</PageSize[419.53 595.28]>>setpagedevice"
 *PageRegion Letter/US Letter: "<</PageSize[612 792]>>setpagedevice"
 *PageRegion Legal/US Legal: "<</PageSize[612 1008]>>setpagedevice"
 *CloseUI: *PageRegion
@@ -48,10 +50,12 @@
 *CloseUI: *Duplex
 *DefaultImageableArea: A4
 *ImageableArea A4: "18 18 577 824"
+*ImageableArea A5: "18 18 401 577"
 *ImageableArea Letter: "18 18 594 774"
 *ImageableArea Legal: "18 18 594 990"
 *DefaultPaperDimension: A4
 *PaperDimension A4: "595.28 841.89"
+*PaperDimension A5: "419.53 595.28"
 *PaperDimension Letter: "612 792"
 *PaperDimension Legal: "612 1008"
 *MaxMediaWidth: 612

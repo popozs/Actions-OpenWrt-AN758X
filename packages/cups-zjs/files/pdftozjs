@@ -14,9 +14,9 @@ URFTOPDM=/usr/local/bin/urftopbm
 GREP=/bin/grep
 FIRMWARE=/usr/local/share/foo2zjs/sihp1020.dl
 RES=600
-# 600dpi 下可打印区域：A4 = 4960x7016，Letter = 5100x6600；取宽高上限做兜底
-MAXW=5100
-MAXH=7016
+# 各纸张在 600dpi 下的可打印像素（含四边留白外的整页）：
+#   A5 = 148x210mm → 3496x4960    A4 = 210x297mm → 4960x7016
+#   Letter → 5100x6600            Legal → 5100x8400
 
 log() { logger -t pdftozjs "$*" 2>/dev/null; }
 
@@ -27,6 +27,16 @@ TMP=$(mktemp -d /tmp/zjs.XXXXXX) || { log "mktemp 失败"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 log "job=$1 file=$FILE opts=$5"
+
+# 纸张尺寸跟着客户端选的 media 走（iOS 打印对话框里选的 A5/A4/Letter/Legal），取不到按 A4
+BOXW=4960; BOXH=7016; BOXNAME=A4
+case "$5" in
+	*media=A5*|*PageSize=A5*|*iso_a5*)             BOXW=3496; BOXH=4960; BOXNAME=A5 ;;
+	*media=Letter*|*PageSize=Letter*|*na_letter*)  BOXW=5100; BOXH=6600; BOXNAME=Letter ;;
+	*media=Legal*|*PageSize=Legal*|*na_legal*)     BOXW=5100; BOXH=8400; BOXNAME=Legal ;;
+	*media=A4*|*PageSize=A4*|*iso_a4*)             BOXW=4960; BOXH=7016; BOXNAME=A4 ;;
+esac
+log "纸张 ${BOXNAME} 版心 ${BOXW}x${BOXH}"
 
 # ① 固件（必须最先输出，且只输出一次）
 if [ -f "$FIRMWARE" ]; then
@@ -58,7 +68,7 @@ else
 		log "页面尺寸读取失败"
 		exit 1
 	fi
-	FIT=$(awk -v w="$PW" -v h="$PH" -v mw="$MAXW" -v mh="$MAXH" 'BEGIN{
+	FIT=$(awk -v w="$PW" -v h="$PH" -v mw="$BOXW" -v mh="$BOXH" 'BEGIN{
 		rw = 72 * mw / w; rh = 72 * mh / h;
 		r = (rw < rh) ? rw : rh;
 		if (r > 600) r = 600;
@@ -81,14 +91,14 @@ while [ -f "$TMP/p$n.pbm" ]; do
 	set -- $(head -c 80 "$TMP/p$n.pbm" | sed -n 2p)
 	W=$1; H=$2
 	[ -z "$W" ] || [ -z "$H" ] && { log "页 $n PBM 头异常[-$W-$H-]，用 A4 兜底"; W=4960; H=7016; }
-	# 超出机型可打印范围就夹到上限：1~8 像素的舍入误差静默裁掉，超过才告警
-	if [ "$W" -gt "$MAXW" ]; then
-		[ "$W" -gt $((MAXW + 8)) ] && log "页 $n 宽度 $W 超过 $MAXW，已截断"
-		W=$MAXW
+	# 超出所选纸张就夹到上限：1~8 像素的舍入误差静默裁掉，超过才告警
+	if [ "$W" -gt "$BOXW" ]; then
+		[ "$W" -gt $((BOXW + 8)) ] && log "页 $n 宽度 $W 超过 ${BOXNAME} 的 $BOXW，已截断"
+		W=$BOXW
 	fi
-	if [ "$H" -gt "$MAXH" ]; then
-		[ "$H" -gt $((MAXH + 8)) ] && log "页 $n 高度 $H 超过 $MAXH，已截断"
-		H=$MAXH
+	if [ "$H" -gt "$BOXH" ]; then
+		[ "$H" -gt $((BOXH + 8)) ] && log "页 $n 高度 $H 超过 ${BOXNAME} 的 $BOXH，已截断"
+		H=$BOXH
 	fi
 	"$FOO2ZJS" -r"600x600" -g"${W}x${H}" -p9 -z1 -P -L0 < "$TMP/p$n.pbm" || {
 		log "foo2zjs 失败 page=$n geo=${W}x${H}"
