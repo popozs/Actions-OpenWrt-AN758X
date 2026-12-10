@@ -91,6 +91,8 @@ else
 fi
 
 # ---- 3. AirPrint 广播（avahi，仅 br-lan）----
+UUID=$(sed -n 's/.*<txt-record>UUID=//p' /etc/avahi/services/airprint-hp1020.service 2>/dev/null | head -1)
+[ -z "$UUID" ] && UUID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)
 IP=$(uci -q get network.lan.ipaddr)
 [ -z "$IP" ] && IP=$(ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -1)
 [ -z "$IP" ] && IP=192.168.99.254
@@ -111,7 +113,9 @@ cat > /etc/avahi/services/airprint-hp1020.service <<SVC
     <txt-record>product=(HP LaserJet 1020)</txt-record>
     <txt-record>note=PonWrt CUPS AirPrint</txt-record>
     <txt-record>adminurl=http://$IP:631/printers/HP1020-AirPrint</txt-record>
-    <txt-record>pdl=application/pdf</txt-record>
+    <txt-record>pdl=application/pdf,image/urf,image/jpeg</txt-record>
+    <txt-record>URF=W8,SRGB24,CP1,RS600,DM1</txt-record>
+    <txt-record>UUID=$UUID</txt-record>
     <txt-record>Color=F</txt-record>
     <txt-record>Duplex=F</txt-record>
     <txt-record>usb_MFG=Hewlett-Packard</txt-record>
@@ -121,7 +125,10 @@ cat > /etc/avahi/services/airprint-hp1020.service <<SVC
   </service>
 </service-group>
 SVC
-# ⚠ 千万不要在这里加 URF=…：写了 URF，iOS 会改用 URF 光栅发送，pdftozjs 处理不了
+# ⚠ URF 键不能省：Apple 设备只发现「声明支持 URF」的 IPP 打印机，
+#   少了它 iOS 列表里就是空的（"找不到隔空打印机"）。pdl 里必须带 image/urf。
+#   URF 值按实际解码能力写：W8(8bit灰度) SRGB24(24bit) CP1(单份) RS600(600dpi) DM1(单面)。
+#   pdftozjs 遇到 image/urf 会调 urftopbm 转 PBM，所以这条链是通的。
 
 CFG=/etc/avahi/avahi-daemon.conf
 if [ -f "$CFG" ] && ! grep -q '^allow-interfaces' "$CFG"; then

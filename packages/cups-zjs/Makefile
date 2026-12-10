@@ -41,6 +41,7 @@ define Package/cups-zjs/install
 	$(INSTALL_DIR) $(1)/usr/local/bin
 	$(INSTALL_BIN) ./files/mutool $(1)/usr/local/bin/mutool
 	$(INSTALL_BIN) ./files/foo2zjs $(1)/usr/local/bin/foo2zjs
+	$(INSTALL_BIN) ./files/urftopbm $(1)/usr/local/bin/urftopbm
 	$(INSTALL_DIR) $(1)/usr/local/share/foo2zjs
 	$(INSTALL_DATA) ./files/sihp1020.dl $(1)/usr/local/share/foo2zjs/sihp1020.dl
 	$(INSTALL_DIR) $(1)/usr/lib/cups/filter

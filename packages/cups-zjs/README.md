@@ -9,6 +9,7 @@ HP LaserJet **1018 / 1020 / 1022**（GDI 主机型，HP 私有 ZJS 指令流）�
 |---|---|
 | `/usr/local/bin/mutool` | mupdf 1.26.3 精简版，PDF/PS → PBM |
 | `/usr/local/bin/foo2zjs` | PBM → ZJS 指令流 |
+| `/usr/local/bin/urftopbm` | Apple Raster(image/urf) → PBM，42KB，纯 C 无依赖 |
 | `/usr/local/share/foo2zjs/sihp1020.dl` | 打印机固件（每次作业前重推，机器无闪存） |
 | `/usr/lib/cups/filter/pdftozjs` | CUPS 过滤器：喂固件 → 光栅化 600dpi → 逐页编码 |
 | `/usr/share/cups/model/hp1020-zjs.ppd` | 队列 PPD，`*cupsFilter` 指向 pdftozjs |
@@ -52,12 +53,49 @@ make -j6 build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
 
 产物只需 `libc.so`，`ldd` 干净。验证：`mutool version` 输出 `1.26.3`。
 
+## 再编 urftopbm（只有一个 .c，无依赖）
+
+```sh
+aarch64-linux-musl-gcc -O2 -static -s -o urftopbm urftopbm.c
+```
+
 ## 换机型 / 换打印机
 
 - HP 1018/1022：PPD 与参数不变，只把固件换成对应的 `sihp1018.dl` / `sihp1022.dl`；
 - HP 1000/1005：`pdftozjs` 里 `foo2zjs` 参数 `-z1` 改 `-z0`；
 - 分辨率：`pdftozjs` 的 `RES=600` / `GEO=4960x7016`。1200dpi 是 `RES=1200` / `GEO=9920x14033`，
   单页数据量 ×4，路由器吃力，不建议。
+
+## AirPrint 广播的三条硬规矩（少了 iOS 就是"找不到打印机"）
+
+Apple 设备**不会**发现所有 `_ipp._tcp`，只发现声明了 URF 能力的那一批。所以 TXT 记录里：
+
+```
+pdl=application/pdf,image/urf,image/jpeg     # 必须含 image/urf
+URF=W8,SRGB24,CP1,RS600,DM1                  # 少了这一键，iOS 列表直接空
+UUID=<RFC4122>                               # 多 AP/Mesh 下防重复实例
+```
+
+`_universal._sub._ipp._tcp` 这个 subtype 也必须挂上。首启脚本已经全写好了。
+
+反过来，一旦广播里出现 URF，iOS 就可能改发 `image/urf` 光栅而不是 PDF，所以
+`pdftozjs` 必须能解 URF —— 这就是 `urftopbm` 的作用（OpenWrt 的 cups-filters
+不带 `urftopdf`，`rastertopdf` 也不认 URF）。
+
+URF 解码依据（反向工程，与 qpdf 版 urftopdf 一致）：
+
+```
+文件头 "UNIRAST\0" + u32be 页数
+每页 32 字节头：bpp(1) colorspace(1) duplex(1) quality(1) u32 u32 width u32 height u32 dpi u32 u32
+行编码：[line_repeat-1][packbits 组...]
+   code 0..127 : 下一像素重复 code+1 次
+   code -1..-127: 逐字拷贝 -code+1 个像素
+   code -128   : 本行剩余填白
+```
+
+`urftopbm` 输出 PBM(P4)，非 600dpi 的输入按整数倍最近邻放大到 600dpi，
+保证物理尺寸不变；`pdftozjs` 再从每页 PBM 头读几何尺寸传给 `foo2zjs -g`，
+所以 A4/Letter 都能自适应。
 
 ## 已知坑
 

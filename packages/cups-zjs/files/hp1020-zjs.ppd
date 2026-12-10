@@ -14,6 +14,7 @@
 *cupsManualCopies: True
 *cupsFilter: "application/pdf 0 pdftozjs"
 *cupsFilter: "application/postscript 0 pdftozjs"
+*cupsFilter: "image/urf 0 pdftozjs"
 *cupsFilter: "image/jpeg 0 pdftozjs"
 *cupsFilter: "application/vnd.cups-command 0 commandtops"
 *OpenUI *PageSize: PickOne
